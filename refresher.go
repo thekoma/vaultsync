@@ -122,14 +122,17 @@ func (r *k8sRefresher) Refresh(ctx context.Context, resource WatchedResource) er
 // requestFluxReconcile asks the Flux object that applied the resource to
 // reconcile now. Flux does not re-apply on drift of a single annotation the
 // way Argo's selfHeal does; re-applying the git version is what makes the
-// Bank-Vaults webhook resolve the new value. Argo-managed resources carry no
-// Flux labels and are left alone.
+// Bank-Vaults webhook resolve the new value. HelmReleases are forced to
+// upgrade (see reconcileAnnotations). Argo-managed resources carry no Flux
+// labels and are left alone.
 func (r *k8sRefresher) requestFluxReconcile(ctx context.Context, resource WatchedResource, timestamp string) error {
-	gvr, namespace, name, ok := fluxOwner(resource.Labels)
+	gvr, namespace, name, ok := reconcileTarget(resource)
 	if !ok {
 		return nil
 	}
-	patchBytes, err := triggerPatch(requestedAtAnnotation, timestamp)
+	patchBytes, err := json.Marshal(map[string]interface{}{
+		"metadata": map[string]interface{}{"annotations": reconcileAnnotations(gvr, timestamp)},
+	})
 	if err != nil {
 		return fmt.Errorf("marshalling reconcile patch: %w", err)
 	}
@@ -141,6 +144,7 @@ func (r *k8sRefresher) requestFluxReconcile(ctx context.Context, resource Watche
 	}
 	r.logger.Info("requested flux reconcile",
 		"owner", gvr.Resource,
+		"forced", gvr == helmReleaseGVR,
 		"namespace", namespace,
 		"name", name,
 		"for", resource.Kind+" "+resource.Namespace+"/"+resource.Name,

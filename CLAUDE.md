@@ -1,7 +1,7 @@
 # vaultSync
 
 ## What this project does
-Kubernetes controller that bridges HashiCorp Vault secret changes to ArgoCD- and FluxCD-managed resources via annotation patching (Flux owners are asked to reconcile via reconcile.fluxcd.io/requestedAt; see flux.go).
+Kubernetes controller that bridges HashiCorp Vault secret changes to ArgoCD- and FluxCD-managed resources via annotation patching (Flux owners are asked to reconcile via reconcile.fluxcd.io/requestedAt, HelmReleases also with forceAt; see flux.go).
 
 ## Tech stack
 - Go 1.26, no framework (plain client-go)

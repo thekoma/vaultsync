@@ -104,6 +104,9 @@ func TestRefreshSecretKustomizeOwner(t *testing.T) {
 	if got := patchedAnnotation(t, acts[0], "reconcile.fluxcd.io/requestedAt"); got != want {
 		t.Errorf("requestedAt = %q, want %q", got, want)
 	}
+	if got := patchedAnnotation(t, acts[0], "reconcile.fluxcd.io/forceAt"); got != "" {
+		t.Errorf("forceAt on a Kustomization = %q, want none", got)
+	}
 	obj, err := dyn.Resource(kustomizationGVR).Namespace("flux-system").Get(context.Background(), "apps", metav1.GetOptions{})
 	if err != nil || obj.GetAnnotations()["reconcile.fluxcd.io/requestedAt"] != want {
 		t.Errorf("Kustomization not annotated: %v %v", obj, err)
@@ -127,7 +130,7 @@ func TestRefreshArgoManagedUnchanged(t *testing.T) {
 	}
 }
 
-func TestRefreshHelmReleasePatchesItsKustomization(t *testing.T) {
+func TestRefreshHelmReleaseForcesItself(t *testing.T) {
 	r, _, dyn := newTestRefresher(t,
 		fluxObject("helm.toolkit.fluxcd.io/v2", "HelmRelease", "flux-system", "atuin"),
 		fluxObject("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps"),
@@ -143,14 +146,44 @@ func TestRefreshHelmReleasePatchesItsKustomization(t *testing.T) {
 		t.Fatal(err)
 	}
 	acts := dyn.Actions()
-	if len(acts) != 2 || acts[0].GetResource() != helmReleaseGVR || acts[1].GetResource() != kustomizationGVR {
-		t.Fatalf("dynamic actions = %v, want trigger on HelmRelease then requestedAt on Kustomization", acts)
+	if len(acts) != 2 || acts[0].GetResource() != helmReleaseGVR || acts[1].GetResource() != helmReleaseGVR {
+		t.Fatalf("dynamic actions = %v, want trigger then force, both on the HelmRelease", acts)
 	}
 	if patchedAnnotation(t, acts[0], "vaultsync/trigger") == "" {
 		t.Error("HelmRelease trigger annotation missing")
 	}
-	if patchedAnnotation(t, acts[1], "reconcile.fluxcd.io/requestedAt") == "" {
-		t.Error("Kustomization requestedAt missing")
+	assertForced(t, acts[1])
+}
+
+// A chart-rendered Secret: only a forced upgrade re-applies it, because an
+// in-sync HelmRelease ignores a plain reconcile request.
+func TestRefreshSecretHelmOwnerForcesUpgrade(t *testing.T) {
+	r, _, dyn := newTestRefresher(t, fluxObject("helm.toolkit.fluxcd.io/v2", "HelmRelease", "flux-system", "app"))
+	err := r.Refresh(context.Background(), WatchedResource{
+		APIVersion: "v1", Kind: "Secret", Namespace: "flux-system", Name: "app-vault-values",
+		Labels: map[string]string{
+			"helm.toolkit.fluxcd.io/name":      "app",
+			"helm.toolkit.fluxcd.io/namespace": "flux-system",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := dyn.Actions()
+	if len(acts) != 1 || acts[0].GetResource() != helmReleaseGVR {
+		t.Fatalf("dynamic actions = %v, want one patch on HelmRelease flux-system/app", acts)
+	}
+	assertForced(t, acts[0])
+}
+
+func assertForced(t *testing.T, action k8stesting.Action) {
+	t.Helper()
+	want := fixedNow.Format(time.RFC3339Nano)
+	if got := patchedAnnotation(t, action, "reconcile.fluxcd.io/requestedAt"); got != want {
+		t.Errorf("requestedAt = %q, want %q", got, want)
+	}
+	if got := patchedAnnotation(t, action, "reconcile.fluxcd.io/forceAt"); got != want {
+		t.Errorf("forceAt = %q, want %q (helm-controller forces only when both match)", got, want)
 	}
 }
 
