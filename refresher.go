@@ -98,6 +98,10 @@ func (r *k8sRefresher) Refresh(ctx context.Context, resource WatchedResource) er
 		_, err = r.dynClient.Resource(appGVR).Namespace(resource.Namespace).Patch(
 			ctx, resource.Name, types.MergePatchType, patchBytes, metav1.PatchOptions{},
 		)
+	case "HelmRelease":
+		_, err = r.dynClient.Resource(helmReleaseGVR).Namespace(resource.Namespace).Patch(
+			ctx, resource.Name, types.MergePatchType, patchBytes, metav1.PatchOptions{},
+		)
 	default:
 		return fmt.Errorf("unsupported kind %q", resource.Kind)
 	}
@@ -111,6 +115,35 @@ func (r *k8sRefresher) Refresh(ctx context.Context, resource WatchedResource) er
 		"namespace", resource.Namespace,
 		"name", resource.Name,
 		"timestamp", timestamp,
+	)
+	return r.requestFluxReconcile(ctx, resource, timestamp)
+}
+
+// requestFluxReconcile asks the Flux object that applied the resource to
+// reconcile now. Flux does not re-apply on drift of a single annotation the
+// way Argo's selfHeal does; re-applying the git version is what makes the
+// Bank-Vaults webhook resolve the new value. Argo-managed resources carry no
+// Flux labels and are left alone.
+func (r *k8sRefresher) requestFluxReconcile(ctx context.Context, resource WatchedResource, timestamp string) error {
+	gvr, namespace, name, ok := fluxOwner(resource.Labels)
+	if !ok {
+		return nil
+	}
+	patchBytes, err := triggerPatch(requestedAtAnnotation, timestamp)
+	if err != nil {
+		return fmt.Errorf("marshalling reconcile patch: %w", err)
+	}
+	_, err = r.dynClient.Resource(gvr).Namespace(namespace).Patch(
+		ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{},
+	)
+	if err != nil {
+		return fmt.Errorf("requesting reconcile of %s %s/%s: %w", gvr.Resource, namespace, name, err)
+	}
+	r.logger.Info("requested flux reconcile",
+		"owner", gvr.Resource,
+		"namespace", namespace,
+		"name", name,
+		"for", resource.Kind+" "+resource.Namespace+"/"+resource.Name,
 	)
 	return nil
 }

@@ -98,6 +98,12 @@ app-template:
           - apiGroups: ["argoproj.io"]
             resources: ["applications"]
             verbs: ["get", "list", "patch"]
+          - apiGroups: ["helm.toolkit.fluxcd.io"]
+            resources: ["helmreleases"]
+            verbs: ["get", "list", "watch", "patch"]
+          - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+            resources: ["kustomizations"]
+            verbs: ["patch"]
     bindings:
       vaultsync:
         enabled: true

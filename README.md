@@ -275,10 +275,27 @@ sequenceDiagram
 
 ## FluxCD Compatibility
 
-vaultSync works with any GitOps controller that reconciles drift -- not just ArgoCD.
-With FluxCD, the same mechanism applies: vaultSync patches a trigger annotation,
-Flux detects the drift during its reconciliation loop, re-applies from git, and the
-webhook re-injects new values.
+vaultSync works with ArgoCD and FluxCD, side by side during a migration.
+
+Flux does not re-apply an object because one annotation drifted, and it waits for its
+interval before reconciling. So after the trigger patch, vaultSync reads the labels
+Flux puts on everything it applies and asks the owner to reconcile now, by setting
+`reconcile.fluxcd.io/requestedAt` on it:
+
+- `helm.toolkit.fluxcd.io/name` + `/namespace` → that HelmRelease (wins when both label sets are present)
+- `kustomize.toolkit.fluxcd.io/name` + `/namespace` → that Kustomization
+- no Flux labels (an ArgoCD-managed object) → nothing beyond the trigger patch
+
+The owner re-applies the git version, the Bank-Vaults webhook resolves the new value,
+and Flux sees the difference. For a Secret rendered by a HelmRelease, enable
+`spec.driftDetection.mode: enabled` on it, or helm-controller will not touch an
+unchanged release.
+
+vaultSync also discovers `HelmRelease` objects (all namespaces, metadata only) that
+carry the watch annotation: they get the trigger patch and their Kustomization is asked
+to reconcile. Before Flux is installed the HelmRelease listing logs a warning and is skipped.
+Flux needs `patch` on `helmreleases.helm.toolkit.fluxcd.io` and
+`kustomizations.kustomize.toolkit.fluxcd.io`; the chart's ClusterRole grants it.
 
 To customize the annotation names (e.g., to avoid conflicts or match your naming convention):
 

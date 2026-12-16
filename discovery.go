@@ -24,6 +24,8 @@ type WatchedResource struct {
 	Namespace  string
 	Name       string
 	VaultPaths []string
+	// Labels of the resource, used to find the Flux object that owns it.
+	Labels map[string]string
 }
 
 // Discovery finds Kubernetes resources annotated with the vaultsync/watch annotation.
@@ -144,7 +146,7 @@ func (d *k8sDiscovery) listSecretsAndConfigMaps(ctx context.Context) ([]*corev1.
 	return secrets, cms, nil
 }
 
-// Discover scans Secrets, ConfigMaps (all namespaces) and ArgoCD Applications (argocd namespace)
+// Discover scans Secrets, ConfigMaps, Flux HelmReleases (all namespaces) and ArgoCD Applications (argocd namespace)
 // for the vaultsync/watch annotation.
 func (d *k8sDiscovery) Discover(ctx context.Context) ([]WatchedResource, error) {
 	var resources []WatchedResource
@@ -170,6 +172,7 @@ func (d *k8sDiscovery) Discover(ctx context.Context) ([]WatchedResource, error) 
 			Namespace:  s.Namespace,
 			Name:       s.Name,
 			VaultPaths: paths,
+			Labels:     s.Labels,
 		})
 		d.logger.Debug("discovered secret",
 			"namespace", s.Namespace,
@@ -194,6 +197,7 @@ func (d *k8sDiscovery) Discover(ctx context.Context) ([]WatchedResource, error) 
 			Namespace:  cm.Namespace,
 			Name:       cm.Name,
 			VaultPaths: paths,
+			Labels:     cm.Labels,
 		})
 		d.logger.Debug("discovered configmap",
 			"namespace", cm.Namespace,
@@ -230,10 +234,38 @@ func (d *k8sDiscovery) Discover(ctx context.Context) ([]WatchedResource, error) 
 				Namespace:  app.GetNamespace(),
 				Name:       app.GetName(),
 				VaultPaths: paths,
+				Labels:     app.GetLabels(),
 			})
 			d.logger.Debug("discovered argocd application",
 				"namespace", app.GetNamespace(),
 				"name", app.GetName(),
+				"paths", paths,
+			)
+		}
+	}
+
+	// Scan Flux HelmReleases in all namespaces, metadata only. Before Flux is
+	// installed the kind does not exist: log and go on.
+	hrs, err := d.metaClient.Resource(helmReleaseGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		d.logger.Warn("failed to list Flux HelmReleases, skipping", "error", err)
+	} else {
+		for _, hr := range hrs.Items {
+			paths := ParseWatchAnnotation(hr.GetAnnotations()[d.watchAnnotation])
+			if len(paths) == 0 {
+				continue
+			}
+			resources = append(resources, WatchedResource{
+				APIVersion: "helm.toolkit.fluxcd.io/v2",
+				Kind:       "HelmRelease",
+				Namespace:  hr.GetNamespace(),
+				Name:       hr.GetName(),
+				VaultPaths: paths,
+				Labels:     hr.GetLabels(),
+			})
+			d.logger.Debug("discovered flux helmrelease",
+				"namespace", hr.GetNamespace(),
+				"name", hr.GetName(),
 				"paths", paths,
 			)
 		}
