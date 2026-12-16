@@ -1,4 +1,5 @@
-FROM golang:1.27-alpine AS builder
+# mirror.gcr.io: Docker Hub rate-limits GitHub runners (429 on 2026-12-16).
+FROM mirror.gcr.io/library/golang:1.27-alpine AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./
