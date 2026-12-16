@@ -287,13 +287,21 @@ Flux puts on everything it applies and asks the owner to reconcile now, by setti
 - no Flux labels (an ArgoCD-managed object) → nothing beyond the trigger patch
 
 The owner re-applies the git version, the Bank-Vaults webhook resolves the new value,
-and Flux sees the difference. For a Secret rendered by a HelmRelease, enable
-`spec.driftDetection.mode: enabled` on it, or helm-controller will not touch an
-unchanged release.
+and Flux sees the difference.
+
+A HelmRelease is asked with `reconcile.fluxcd.io/forceAt` too, set to the same value.
+helm-controller ignores a plain request for a release that is in-sync, so only a forced
+upgrade re-applies the chart's objects. Two things on the HelmRelease make that work:
+
+- do not use `spec.driftDetection.mode: enabled` for Secrets the webhook mutates: the
+  drift correction patches them with data that is not base64 and fails
+  (helm-controller v1.7.1);
+- ignore their `/data` in `spec.driftDetection.ignore` (target `kind: Secret`): a release
+  marked as drifted never runs a forced upgrade.
 
 vaultSync also discovers `HelmRelease` objects (all namespaces, metadata only) that
-carry the watch annotation: they get the trigger patch and their Kustomization is asked
-to reconcile. Before Flux is installed the HelmRelease listing logs a warning and is skipped.
+carry the watch annotation, for vault refs kept inline in their values: they get the
+trigger patch and a forced upgrade of themselves. Before Flux is installed the HelmRelease listing logs a warning and is skipped.
 Flux needs `patch` on `helmreleases.helm.toolkit.fluxcd.io` and
 `kustomizations.kustomize.toolkit.fluxcd.io`; the chart's ClusterRole grants it.
 
